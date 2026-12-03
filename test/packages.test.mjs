@@ -67,3 +67,44 @@ test("Maven Central serves relative artifact paths without replaying writes", as
   assert.equal((await worker.fetch(new Request(url, { method: "PUT" }))).status, 405);
   assert.deepEqual(calls, ["https://maven-central.storage-download.googleapis.com/maven2/" + path]);
 });
+
+test("Raw cache shares only full public reads pinned to a commit", async t => {
+  const entries = new Map();
+  const previous = globalThis.caches;
+  t.after(() => { globalThis.caches = previous; });
+  globalThis.caches = { default: {
+    async match(key) { return entries.get(key.url)?.clone(); },
+    async put(key, value) { entries.set(key.url, value); },
+  } };
+  const headers = new Headers({ "Content-Length": "4", "Cache-Control": "max-age=300",
+    Vary: "Authorization,Accept-Encoding", Age: "87" });
+  let count = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    count++;
+    return new Response("data", { headers });
+  });
+  const sha = "a".repeat(40);
+  async function read(path, reqHeaders) {
+    const req = new Request(base + "/gh/o/r/" + path + "/file", { headers: reqHeaders });
+    const res = await worker.fetch(req, {}, { waitUntil() {} });
+    assert.equal(await res.text(), "data");
+    return res.headers.get("X-GitHub-Cache");
+  }
+  assert.equal(await read("blob/" + sha), "MISS");
+  assert.match([...entries.values()][0].headers.get("cache-control"), /max-age=213/);
+  assert.equal(await read("raw/" + sha), "HIT");
+  assert.equal(count, 1);
+  for (const extra of [{ Range: "bytes=0-" }, { Authorization: "fixture" }, { "If-None-Match": '"v1"' }]) {
+    assert.equal(await read("raw/" + sha, extra), "BYPASS");
+  }
+  assert.equal(await read("raw/main"), "BYPASS");
+  entries.clear();
+  for (const [key, value] of [["Content-Length", "5000000"], ["Set-Cookie", "a=b"],
+    ["Vary", "*"], ["Cache-Control", "private, max-age=300"]]) {
+    const original = headers.get(key);
+    headers.set(key, value);
+    assert.equal(await read("raw/" + sha), "BYPASS");
+    if (original) headers.set(key, original);
+    else headers.delete(key);
+  }
+});
