@@ -53,7 +53,7 @@ npm pack --registry=https://proxy.example.com/npm/ --ignore-scripts lodash
 
 - PyPI project indexes rewrite official archive and metadata links, preserving hashes.
 - npm package metadata points tarballs back through the Worker. New lockfiles may record this proxy host. For installs, use `--no-audit` on this read-only endpoint and run audits against your normal registry separately.
-- In Maven or Gradle use `https://proxy.example.com/maven/` as a repository URL for Maven Central.
+- In Maven or Gradle use `https://proxy.example.com/maven/` as a repository URL for Google’s public Maven Central mirror.
 - Package endpoints accept GET and HEAD only. Private registries, login, publishing, external Git dependencies and separate downloads made by install scripts are outside these adapters.
 
 Eligible PyPI/npm archives up to 4 MiB can be cached at the serving Cloudflare location for up to one hour, subject to the origin's public cache policy. Check `X-Package-Cache` on file responses. Range, conditional, signed and authenticated requests bypass this cache. Large files stream through.

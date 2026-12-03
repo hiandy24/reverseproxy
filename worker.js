@@ -50,7 +50,7 @@ export default {
           if (!artifact || !/^[a-zA-Z0-9_+./~-]+$/.test(artifact) || proxy.search) {
             return error(400, "Expected a Maven Central artifact path");
           }
-          return await download(new URL("https://repo.maven.apache.org/maven2/" + artifact));
+          return await download(new URL("https://maven-central.storage-download.googleapis.com/maven2/" + artifact));
         }
         return await npm(request, proxy, download);
       } catch {
@@ -138,7 +138,7 @@ function discard(response) {
 
 async function publicPackage(request, proxy, target, ctx, options = {}) {
   if (target.protocol !== "https:" || target.username || target.password || target.port
-      || !["registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "repo.maven.apache.org"].includes(target.hostname)
+      || !["registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "maven-central.storage-download.googleapis.com"].includes(target.hostname)
       || !isDomainAllowed(target.hostname)) return error(403, "Registry not allowed");
 
   // Fixed representation for every anonymous package read. A user's registry

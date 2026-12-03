@@ -15,15 +15,22 @@ function eligible(request, target) {
   return target.hostname === "registry.npmjs.org" && target.pathname.endsWith(".tgz");
 }
 
-function freshness(response) {
+function freshness(response, target) {
   const h = response.headers;
   const size = Number(h.get("content-length"));
   if (response.status !== 200 || !Number.isSafeInteger(size) || size < 1 || size > MAX_BYTES
-      || h.has("set-cookie") || h.has("content-range") || h.has("content-encoding")
+      || h.has("content-range") || h.has("content-encoding")
       || /text\/html/i.test(h.get("content-type") || "")) return 0;
   if (h.has("vary") && h.get("vary").trim().toLowerCase() !== "accept-encoding") return 0;
   const policy = h.get("cache-control") || "";
   if (!/\bpublic\b/i.test(policy) || /private|no-store|no-cache/i.test(policy)) return 0;
+  if (h.has("set-cookie")) {
+    // The npm CDN also sets a bot cookie on public immutable archives.
+    // Never store it or cache a response that sets any application cookie.
+    const cookies = h.getSetCookie ? h.getSetCookie() : h.getAll("Set-Cookie");
+    if (target.hostname !== "registry.npmjs.org" || !/\bimmutable\b/i.test(policy)
+        || !cookies.length || !cookies.every(cookie => cookie.startsWith("__cf_bm="))) return 0;
+  }
   const match = policy.match(/\bs-maxage=(\d+)/i) || policy.match(/\bmax-age=(\d+)/i);
   if (!match) return 0;
   return Math.min(MAX_TTL, Number(match[1]) - Number(h.get("age") || 0));
@@ -43,11 +50,11 @@ export async function packageFile(request, target, ctx, load) {
     }
   }
   const response = await load();
-  const ttl = key && freshness(response);
+  const ttl = key && freshness(response, target);
   if (!(ttl > 0)) return { response, status: "BYPASS" };
 
   const copy = new Response(response.clone().body, response);
-  for (const name of ["age", "date", "expires", "cdn-cache-control", "cloudflare-cdn-cache-control"]) {
+  for (const name of ["set-cookie", "age", "date", "expires", "cdn-cache-control", "cloudflare-cdn-cache-control"]) {
     copy.headers.delete(name);
   }
   copy.headers.set("cache-control", "public, max-age=" + ttl + ", no-transform");

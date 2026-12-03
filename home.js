@@ -89,7 +89,7 @@ export function homePage(method) {
         <button data-copy="maven" aria-label="复制 Maven 仓库地址">复制地址</button>
       </div>
       <code id="maven"><span class="origin"></span><span>/maven/</span></code>
-      <p>在 Maven 或 Gradle 中用作仓库地址。</p>
+      <p>Google 维护的中央仓库镜像，适用于 Maven 和 Gradle。</p>
     </article>
   </section>
   <p role="status" id="status"></p>

@@ -39,6 +39,14 @@ test("only full, small, explicitly public package reads populate the cache", asy
   assert.equal(calls.at(-1).headers.has("authorization"), false);
   assert.equal(calls.at(-1).headers.has("cookie"), false);
   entries.clear();
+  headers.set("cache-control", "public, immutable, max-age=600");
+  headers.set("set-cookie", "__cf_bm=fixture");
+  assert.equal(await read(), "MISS");
+  assert.equal([...entries.values()][0].headers.has("set-cookie"), false);
+  entries.clear();
+  headers.append("set-cookie", "session=fixture");
+  assert.equal(await read(), "BYPASS");
+  headers.delete("set-cookie");
   headers.set("content-length", "5000000");
   assert.equal(await read(), "BYPASS");
   headers.set("content-length", "4");
@@ -57,5 +65,5 @@ test("Maven Central serves relative artifact paths without replaying writes", as
   const url = base + "/maven/" + path;
   assert.equal(await (await worker.fetch(new Request(url))).text(), "jar");
   assert.equal((await worker.fetch(new Request(url, { method: "PUT" }))).status, 405);
-  assert.deepEqual(calls, ["https://repo.maven.apache.org/maven2/" + path]);
+  assert.deepEqual(calls, ["https://maven-central.storage-download.googleapis.com/maven2/" + path]);
 });
