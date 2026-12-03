@@ -62,7 +62,8 @@ docker pull proxy.tokenflare.top/moby/buildkit:latest
 docker tag proxy.tokenflare.top/library/ubuntu:24.04 ubuntu:24.04
 ```
 
-此入口仅支持匿名拉取 Docker Hub 公开镜像，仍受 Docker Hub 的匿名拉取限额约束。
+此入口仅支持匿名拉取 Docker Hub 公开镜像。Worker 优先读取 [Google 的 Docker Hub 公共镜像缓存](https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images)，缓存未命中时向 Docker Hub 匿名拉取。回源受 Docker Hub 限额约束，达到限额时可能返回 429。
+缓存的标签可能滞后。如果需要固定版本，可用 `镜像名@sha256:摘要` 替代 `镜像名:标签`。
 自行部署时，将 `proxy.tokenflare.top` 换成自己的 Worker 域名，省略 `https://`。
 
 ## Public package downloads

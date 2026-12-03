@@ -20,6 +20,7 @@ test("v2 ping, write rejection and malformed paths need no upstream request", as
 test("anonymous pull grant is scoped and reused for manifest HEAD and GET", async t => {
   const calls = [];
   t.mock.method(globalThis, "fetch", req => {
+    if (new URL(req.url).hostname === "mirror.gcr.io") return new Response(null, { status: 404 });
     calls.push(req);
     if (calls.length === 1) return Response.json({ token: "anonymous", expires_in: 300 });
     return new Response(req.method === "HEAD" ? null : "{}", {
@@ -52,6 +53,7 @@ test("layer range follows signed HTTPS redirect without passing the grant to the
   const calls = [];
   const cdn = "https://cdn.example/asset?sig=%2F%26%3D";
   t.mock.method(globalThis, "fetch", req => {
+    if (new URL(req.url).hostname === "mirror.gcr.io") return new Response(null, { status: 404 });
     calls.push(req);
     if (calls.length === 1) return Response.json({ token: "pull" });
     if (calls.length === 2) return Response.redirect(cdn, 307);
@@ -72,7 +74,8 @@ test("Docker Hub rate limits pass through and private repositories do not prompt
     Response.json({ token: "anonymous" }),
     new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } }),
   ];
-  t.mock.method(globalThis, "fetch", () => responses.shift());
+  t.mock.method(globalThis, "fetch", req => new URL(req.url).hostname === "mirror.gcr.io"
+    ? new Response(null, { status: 404 }) : responses.shift());
   const path = "org/private/manifests/latest";
   const limited = await pull(path);
   assert.equal(limited.status, 429);
@@ -80,4 +83,21 @@ test("Docker Hub rate limits pass through and private repositories do not prompt
   const denied = await pull(path);
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.get("www-authenticate"), null);
+});
+
+test("public mirror hit serves the original manifest without contacting Hub", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", req => {
+    calls.push(req);
+    return new Response("{}", { headers: { "Docker-Content-Digest": digest } });
+  });
+  const res = await pull("library/ubuntu/manifests/24.04", {
+    headers: { Accept: media, Authorization: "Basic ignored" },
+  });
+  assert.equal(res.headers.get("x-docker-source"), "mirror.gcr.io");
+  assert.equal(res.headers.get("docker-content-digest"), digest);
+  assert.equal(await res.text(), "{}");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers.get("authorization"), null);
+  assert.equal(calls[0].headers.get("accept"), media);
 });

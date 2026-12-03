@@ -69,12 +69,22 @@ export async function docker(request, url, send) {
 
   // Build both URLs locally. Do not accept a client-specified auth realm,
   // namespace override, token, query parameters or upstream registry.
-  const token = await anonymousGrant(repository, send);
-  if (token instanceof Response) return token;
-  const headers = new Headers({ Authorization: "Bearer " + token });
+  const headers = new Headers();
   for (const name of ["accept", "range", "if-range", "if-match", "if-none-match"]) {
     if (request.headers.has(name)) headers.set(name, request.headers.get(name));
   }
+  // Google caches popular public Hub images. Query it anonymously before
+  // using the shared Cloudflare egress address's Docker Hub pull quota.
+  const mirror = new URL(url.pathname, "https://mirror.gcr.io");
+  const cached = await send(mirror, request.method, headers, kind === "blobs");
+  if ([200, 206, 304, 412, 416].includes(cached.status)) {
+    return imageResponse(cached, request.method, "mirror.gcr.io");
+  }
+  cached.body?.cancel().catch(() => {});
+
+  const token = await anonymousGrant(repository, send);
+  if (token instanceof Response) return token;
+  headers.set("authorization", "Bearer " + token);
   const target = new URL(url.pathname, HUB);
   const upstream = await send(target, request.method, headers, kind === "blobs");
   if (upstream.status === 401) {
@@ -82,7 +92,12 @@ export async function docker(request, url, send) {
     upstream.body?.cancel().catch(() => {});
     return failure(403, "DENIED", "Docker Hub requires authorization or the repository does not exist");
   }
-  const result = new Response(request.method === "HEAD" ? null : upstream.body, upstream);
+  return imageResponse(upstream, request.method, "registry-1.docker.io");
+}
+
+function imageResponse(upstream, method, source) {
+  const result = new Response(method === "HEAD" ? null : upstream.body, upstream);
+  result.headers.set("X-Docker-Source", source);
   for (const name of ["set-cookie", "www-authenticate", "location", "cdn-cache-control",
     "cloudflare-cdn-cache-control"]) result.headers.delete(name);
   result.headers.set("Docker-Distribution-API-Version", "registry/2.0");
