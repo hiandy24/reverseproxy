@@ -1,4 +1,4 @@
-// Public registries only. A small bound keeps a slow client from causing a
+// Anonymous files only. A small bound keeps a slow client from causing a
 // large queue on the cloned stream. Larger packages use native passthrough.
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_TTL = 3600;
@@ -9,6 +9,9 @@ function eligible(request, target) {
     if (name.startsWith("if-") || ["range", "cookie", "authorization", "pragma"].includes(name)) return false;
   }
   if (/no-cache|no-store|max-age\s*=\s*0/i.test(request.headers.get("cache-control") || "")) return false;
+  if (target.hostname === "raw.githubusercontent.com") {
+    return /^\/[^/]+\/[^/]+\/[a-f0-9]{40}\/./i.test(target.pathname);
+  }
   if (target.hostname === "files.pythonhosted.org") {
     return /^\/packages\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9]{56,64}\/[^/]+\.(whl|zip|tar\.gz)(\.metadata)?$/i.test(target.pathname);
   }
@@ -21,9 +24,12 @@ function freshness(response, target) {
   if (response.status !== 200 || !Number.isSafeInteger(size) || size < 1 || size > MAX_BYTES
       || h.has("content-range") || h.has("content-encoding")
       || /text\/html/i.test(h.get("content-type") || "")) return 0;
-  if (h.has("vary") && h.get("vary").trim().toLowerCase() !== "accept-encoding") return 0;
+  const raw = target.hostname === "raw.githubusercontent.com";
+  // Public Raw requests never send credentials and always use identity encoding.
+  const vary = (h.get("vary") || "").toLowerCase().split(",").map(name => name.trim());
+  if (vary.some(name => name && name !== "accept-encoding" && !(raw && name === "authorization"))) return 0;
   const policy = h.get("cache-control") || "";
-  if (!/\bpublic\b/i.test(policy) || /private|no-store|no-cache/i.test(policy)) return 0;
+  if ((!raw && !/\bpublic\b/i.test(policy)) || /private|no-store|no-cache/i.test(policy)) return 0;
   if (h.has("set-cookie")) {
     // The npm CDN also sets a bot cookie on public immutable archives.
     // Never store it or cache a response that sets any application cookie.

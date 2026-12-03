@@ -1,5 +1,5 @@
 export function homePage(method) {
-  return new Response(method === "HEAD" ? null : `<!doctype html>
+  return new Response(method === "HEAD" ? null : String.raw`<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -58,10 +58,10 @@ export function homePage(method) {
 </head>
 <body>
 <main>
-  <header><h1>下载代理</h1><span>v1.2.0</span></header>
+  <header><h1>下载代理</h1><span>v1.3.0</span></header>
   <form id="download">
-    <label for="target">公开文件直链</label>
-    <p id="hint">可粘贴 GitHub Releases 等站点的文件链接。</p>
+    <label for="target">公开文件链接</label>
+    <p id="hint">支持 GitHub 文件页、Raw 文件、Release 附件、源码压缩包和其他站点的下载直链。</p>
     <input id="target" inputmode="url" placeholder="https://…" required aria-describedby="hint"
            autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="row">
@@ -69,9 +69,16 @@ export function homePage(method) {
       <button type="button" id="copyLink">复制代理链接</button>
     </div>
   </form>
-  <h2 id="packages">软件包与容器镜像</h2>
-  <p>以下入口只读，可替换命令中的包名或镜像名。</p>
+  <h2 id="packages">常用命令</h2>
+  <p>以下入口只读，可替换仓库名、包名或镜像名。</p>
   <section aria-labelledby="packages">
+    <article>
+      <div class="row"><h3>GitHub 公开仓库</h3>
+        <button data-copy="git" aria-label="复制 git clone 命令">复制命令</button>
+      </div>
+      <code id="git">git clone --depth 1 <span class="origin"></span><span>/gh/octocat/Hello-World.git</span></code>
+      <p>需要完整历史时，去掉 --depth 1。</p>
+    </article>
     <article>
       <div class="row"><h3>Docker Hub</h3>
         <button data-copy="docker" aria-label="复制 docker pull 命令">复制命令</button>
@@ -108,13 +115,31 @@ export function homePage(method) {
   document.querySelectorAll(".origin").forEach(node => { node.textContent = location.origin; });
   document.getElementById("registryHost").textContent = location.host;
 
+  function githubPath(url) {
+    if (!["https://github.com", "https://raw.githubusercontent.com"].includes(url.origin)) return;
+    const match = url.pathname.match(/^\/([\w-]+\/[\w.-]+)\/(.+)/);
+    if (!match) return;
+    const [, repo, path] = match;
+    if (url.hostname === "raw.githubusercontent.com") {
+      if (!url.search && /^[^/]+\/.+/.test(path)) return "/gh/" + repo + "/raw/" + path;
+      return;
+    }
+    // Drop only GitHub view options. Other queries can contain signed parameters.
+    if (url.search && !(path.startsWith("blob/") && ["?raw=true", "?plain=1"].includes(url.search))) return;
+    if (/^(?:blob|raw)\/[^/]+\/.+/.test(path)
+        || /^releases\/(?:download\/.+|latest\/download)\/[^/]+$/.test(path)
+        || /^archive\/.+\.(?:zip|tar\.gz)$/.test(path)) {
+      return "/gh" + url.pathname;
+    }
+  }
+
   function proxyLink() {
     const raw = input.value.trim();
     try {
       const target = new URL(raw.includes("://") ? raw : "https://" + raw);
       if (["https:", "http:"].includes(target.protocol) &&
           target.hostname !== location.hostname && !target.username && !target.password) {
-        return location.origin + "/" + target.href;
+        return location.origin + (githubPath(target) || "/" + target.href);
       }
     } catch {}
     input.setCustomValidity("请填写有效的公开文件链接");

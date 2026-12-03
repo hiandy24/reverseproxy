@@ -1,4 +1,5 @@
 import { docker } from "./docker.js";
+import { githubRoute, githubHost, expiredRelease, attachment } from "./github.js";
 import { homePage } from "./home.js";
 import { pypi } from "./pypi.js";
 import { npm, isNpmTarball } from "./npm.js";
@@ -74,13 +75,15 @@ export default {
     const raw = proxy.pathname === "/"
       ? proxy.searchParams.get("url")
       : proxy.pathname.slice(1) + proxy.search;
-    const target = parseTarget(raw, proxy);
+    const github = path.startsWith("/gh/") ? githubRoute(path, proxy.search) : null;
+    if (path.startsWith("/gh/") && !github) return error(400, "Expected a public GitHub download or Git read");
+    const target = parseTarget(github?.url || raw, proxy);
     if (!target) return error(400, "Invalid target URL");
 
     if (!isDomainAllowed(target.hostname)) return error(403, "Domain not allowed");
 
     // Browser download clients preflight If-Range. Only answer read-only requests.
-    if (request.method === "OPTIONS"
+    if (!github?.post && request.method === "OPTIONS"
         && ["GET", "HEAD"].includes(request.headers.get("access-control-request-method"))) {
       const names = (request.headers.get("access-control-request-headers") || "")
         .toLowerCase().split(",").map(name => name.trim());
@@ -95,6 +98,7 @@ export default {
     }
 
     try {
+      if (github) return await publicGithub(request, target, proxy, ctx, github);
       return await forward(request, target, proxy);
     } catch {
       return error(502, "Upstream request failed");
@@ -148,6 +152,40 @@ function discard(response) {
   response.body?.cancel().catch(() => {});
 }
 
+async function publicGithub(request, target, proxy, ctx, route) {
+  if (!isDomainAllowed("github.com")) return error(403, "Domain not allowed");
+  if (route.post ? request.method !== "POST" : !["GET", "HEAD"].includes(request.method)) {
+    return new Response("Invalid method for GitHub read", {
+      status: 405, headers: { Allow: route.post ? "POST" : "GET, HEAD" },
+    });
+  }
+  // One anonymous representation for downloads. Git also needs its negotiated
+  // protocol and the encoding of the upload-pack request body.
+  const headers = new Headers({ accept: "*/*", "accept-encoding": "identity" });
+  const names = route.kind === "git"
+    ? ["git-protocol", "content-type", "content-encoding", "accept", "user-agent"]
+    : DOWNLOAD_HEADERS.filter(name => name === "range" || name.startsWith("if-"));
+  for (const name of names) {
+    if (request.headers.has(name)) headers.set(name, request.headers.get(name));
+  }
+  const clean = new Request(target, { headers, method: request.method, signal: request.signal,
+    body: route.post ? request.body : null, duplex: "half" });
+  const load = () => forward(clean, target, proxy, "github", route.kind);
+  const { response, status } = route.kind === "raw"
+    ? await packageFile(request, target, ctx, load) : { response: await load() };
+  if (response.status === 401) {
+    discard(response);
+    return error(403, "GitHub refused anonymous access. This route only supports public repositories.");
+  }
+  const result = proxyResponse(response, target, proxy, request, route.kind !== "raw", true);
+  result.headers.set("x-content-type-options", "nosniff");
+  if (status) result.headers.set("X-GitHub-Cache", status);
+  if (route.kind !== "git" && result.ok && !result.headers.has("content-disposition")) {
+    result.headers.set("content-disposition", attachment(target));
+  }
+  return result;
+}
+
 async function publicPackage(request, proxy, target, ctx, options = {}) {
   if (target.protocol !== "https:" || target.username || target.password || target.port
       || !["registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "maven-central.storage-download.googleapis.com"].includes(target.hostname)
@@ -173,7 +211,7 @@ async function publicPackage(request, proxy, target, ctx, options = {}) {
   return result;
 }
 
-async function forward(request, target, proxy, mode = "proxy") {
+async function forward(request, target, proxy, mode = "proxy", kind) {
   const read = request.method === "GET" || request.method === "HEAD";
   let headers = requestHeaders(request);
   const streamingAPI = headers.has("mcp-session-id") || headers.has("mcp-protocol-version")
@@ -183,6 +221,7 @@ async function forward(request, target, proxy, mode = "proxy") {
   if (download) headers.set("accept-encoding", "identity");
 
   const visited = new Set([target.href]);
+  const start = target;
   let retried = false;
   for (;;) {
     const controller = new AbortController();
@@ -216,6 +255,15 @@ async function forward(request, target, proxy, mode = "proxy") {
       continue;
     }
 
+    if (kind === "release" && !retried && expiredRelease(response, target)) {
+      discard(response);
+      retried = true;
+      target = start;
+      visited.clear();
+      visited.add(start.href);
+      headers.set("cache-control", "no-cache");
+      continue;
+    }
     if (mode === "registry") {
       if (!REDIRECTS.has(response.status)) return response;
       discard(response);
@@ -223,7 +271,13 @@ async function forward(request, target, proxy, mode = "proxy") {
     }
     const location = response.headers.get("location");
     if (!REDIRECTS.has(response.status) || !location) {
-      if (mode === "blob") return response;
+      if (mode === "blob" || mode === "github") {
+        // A redirect must not make a Raw alias cacheable.
+        if (kind === "raw" && visited.size > 1) {
+          return proxyResponse(response, target, proxy, request, true, true);
+        }
+        return response;
+      }
       return proxyResponse(response, target, proxy, request, visited.size > 1);
     }
 
@@ -235,6 +289,10 @@ async function forward(request, target, proxy, mode = "proxy") {
     if (mode === "blob" && (next.protocol !== "https:" || next.port)) {
       discard(response);
       return error(502, "Invalid blob redirect");
+    }
+    if (mode === "github" && (!read || next.protocol !== "https:" || next.port || !githubHost(next.hostname))) {
+      discard(response);
+      return error(502, "Unexpected GitHub redirect");
     }
     if (!isDomainAllowed(next.hostname)) {
       discard(response);
