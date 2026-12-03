@@ -1,3 +1,4 @@
+import { docker } from "./docker.js";
 import { homePage } from "./home.js";
 import { pypi } from "./pypi.js";
 import { npm, isNpmTarball } from "./npm.js";
@@ -35,6 +36,17 @@ export default {
     }
 
     const path = proxy.pathname;
+    if (path === "/v2" || path.startsWith("/v2/")) {
+      try {
+        return await docker(request, proxy, (target, method, headers, blob) => {
+          if (!isDomainAllowed(target.hostname)) return error(403, "Registry not allowed");
+          const clean = new Request(target, { method, headers, signal: request.signal });
+          return forward(clean, target, proxy, blob ? "blob" : "registry");
+        });
+      } catch {
+        return error(502, "Docker Hub request failed");
+      }
+    }
     if (path.startsWith("/pypi/") || path.startsWith("/npm/") || path.startsWith("/maven/")
         || isNpmTarball(path)) {
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -152,7 +164,7 @@ async function publicPackage(request, proxy, target, ctx, options = {}) {
     }
   }
   const clean = new Request(target.href, { method: request.method, headers, signal: request.signal });
-  const load = () => forward(clean, target, proxy, true);
+  const load = () => forward(clean, target, proxy, "registry");
   if (options.metadata) return load();
 
   const { response, status } = await packageFile(request, target, ctx, load);
@@ -161,7 +173,7 @@ async function publicPackage(request, proxy, target, ctx, options = {}) {
   return result;
 }
 
-async function forward(request, target, proxy, registry = false) {
+async function forward(request, target, proxy, mode = "proxy") {
   const read = request.method === "GET" || request.method === "HEAD";
   let headers = requestHeaders(request);
   const streamingAPI = headers.has("mcp-session-id") || headers.has("mcp-protocol-version")
@@ -204,13 +216,14 @@ async function forward(request, target, proxy, registry = false) {
       continue;
     }
 
-    if (registry) {
+    if (mode === "registry") {
       if (!REDIRECTS.has(response.status)) return response;
       discard(response);
       return error(502, "Unexpected registry redirect");
     }
     const location = response.headers.get("location");
     if (!REDIRECTS.has(response.status) || !location) {
+      if (mode === "blob") return response;
       return proxyResponse(response, target, proxy, request, visited.size > 1);
     }
 
@@ -218,6 +231,10 @@ async function forward(request, target, proxy, registry = false) {
     if (!next || visited.has(next.href) || visited.size > MAX_REDIRECTS) {
       discard(response);
       return error(502, "Invalid or excessive upstream redirects");
+    }
+    if (mode === "blob" && (next.protocol !== "https:" || next.port)) {
+      discard(response);
+      return error(502, "Invalid blob redirect");
     }
     if (!isDomainAllowed(next.hostname)) {
       discard(response);

@@ -41,6 +41,31 @@ Pass the Jina API key as an authorization header from the MCP client. Do not sto
 Authorization: Bearer <JINA_API_KEY>
 ```
 
+## Docker Hub 公开镜像
+
+在镜像名之前加上代理域名，无需运行 `docker login` 或修改 Docker 守护进程配置。
+官方镜像要写出 `library/`。以下命令拉取 Ubuntu 24.04。
+
+```sh
+docker pull proxy.tokenflare.top/library/ubuntu:24.04
+```
+
+用户或组织发布的镜像保留原有命名空间，例如 `moby/buildkit`。
+
+```sh
+docker pull proxy.tokenflare.top/moby/buildkit:latest
+```
+
+本地镜像名会保留代理域名。如果想继续用 `ubuntu:24.04` 这个短名称，可以添加本地标签。
+
+```sh
+docker tag proxy.tokenflare.top/library/ubuntu:24.04 ubuntu:24.04
+```
+
+此入口仅支持匿名拉取 Docker Hub 公开镜像。Worker 优先读取 [Google 的 Docker Hub 公共镜像缓存](https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images)，缓存未命中时向 Docker Hub 匿名拉取。回源受 Docker Hub 限额约束，达到限额时可能返回 429。
+缓存的标签可能滞后。如果需要固定版本，可用 `镜像名@sha256:摘要` 替代 `镜像名:标签`。
+自行部署时，将 `proxy.tokenflare.top` 换成自己的 Worker 域名，省略 `https://`。
+
 ## Public package downloads
 
 The homepage provides copyable commands for the current hostname.
