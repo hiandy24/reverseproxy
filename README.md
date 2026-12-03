@@ -41,6 +41,23 @@ Pass the Jina API key as an authorization header from the MCP client. Do not sto
 Authorization: Bearer <JINA_API_KEY>
 ```
 
+## Public package downloads
+
+The homepage provides copyable commands for the current hostname.
+Use per-command settings so private projects keep their own registry.
+
+```sh
+python3 -m pip download --index-url https://proxy.example.com/pypi/simple/ --only-binary=:all: requests
+npm pack --registry=https://proxy.example.com/npm/ --ignore-scripts lodash
+```
+
+- PyPI project indexes rewrite official archive and metadata links, preserving hashes.
+- npm package metadata points tarballs back through the Worker. New lockfiles may record this proxy host. For installs, use `--no-audit` on this read-only endpoint and run audits against your normal registry separately.
+- In Maven or Gradle use `https://proxy.example.com/maven/` as a repository URL for Maven Central.
+- Package endpoints accept GET and HEAD only. Private registries, login, publishing, external Git dependencies and separate downloads made by install scripts are outside these adapters.
+
+Eligible PyPI/npm archives up to 4 MiB can be cached at the serving Cloudflare location for up to one hour, subject to the origin's public cache policy. Check `X-Package-Cache` on file responses. Range, conditional, signed and authenticated requests bypass this cache. Large files stream through.
+
 ## Deploy
 
-Deploy `worker.js` as a Cloudflare Worker and bind the desired custom domain or route in the Cloudflare dashboard.
+Run `node --test` with Node 24 and deploy the modules with `npx wrangler deploy`. Bind the desired custom domain or route in the Cloudflare dashboard.
