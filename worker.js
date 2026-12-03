@@ -1,3 +1,8 @@
+import { homePage } from "./home.js";
+import { pypi } from "./pypi.js";
+import { npm, isNpmTarball } from "./npm.js";
+import { packageFile } from "./package-cache.js";
+
 const CONFIG = {
   homepage: true,
   allowedDomains: [],
@@ -23,10 +28,34 @@ const EXPOSE_HEADERS = [
 ];
 
 export default {
-  async fetch(request) {
+  async fetch(request, env, ctx) {
     const proxy = new URL(request.url);
     if (CONFIG.homepage && proxy.pathname === "/" && !proxy.search && ["GET", "HEAD"].includes(request.method)) {
       return homePage(request.method);
+    }
+
+    const path = proxy.pathname;
+    if (path.startsWith("/pypi/") || path.startsWith("/npm/") || path.startsWith("/maven/")
+        || isNpmTarball(path)) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response("Public package routes are read-only", {
+          status: 405, headers: { Allow: "GET, HEAD" },
+        });
+      }
+      try {
+        const download = (target, options) => publicPackage(request, proxy, target, ctx, options);
+        if (path.startsWith("/pypi/")) return await pypi(request, proxy, download);
+        if (path.startsWith("/maven/")) {
+          const artifact = path.slice("/maven/".length);
+          if (!artifact || !/^[a-zA-Z0-9_+./~-]+$/.test(artifact) || proxy.search) {
+            return error(400, "Expected a Maven Central artifact path");
+          }
+          return await download(new URL("https://maven-central.storage-download.googleapis.com/maven2/" + artifact));
+        }
+        return await npm(request, proxy, download);
+      } catch {
+        return error(502, "Package registry request failed");
+      }
     }
 
     // URLSearchParams decodes the wrapper once. Decoding again breaks signed URLs.
@@ -107,7 +136,32 @@ function discard(response) {
   response.body?.cancel().catch(() => {});
 }
 
-async function forward(request, target, proxy) {
+async function publicPackage(request, proxy, target, ctx, options = {}) {
+  if (target.protocol !== "https:" || target.username || target.password || target.port
+      || !["registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "maven-central.storage-download.googleapis.com"].includes(target.hostname)
+      || !isDomainAllowed(target.hostname)) return error(403, "Registry not allowed");
+
+  // Fixed representation for every anonymous package read. A user's registry
+  // token, cookies and custom headers never reach the public origin.
+  const headers = new Headers({ accept: options.accept || "*/*", "accept-encoding": "identity" });
+  if (!options.metadata) {
+    for (const name of DOWNLOAD_HEADERS) {
+      if ((name === "range" || name.startsWith("if-")) && request.headers.has(name)) {
+        headers.set(name, request.headers.get(name));
+      }
+    }
+  }
+  const clean = new Request(target.href, { method: request.method, headers, signal: request.signal });
+  const load = () => forward(clean, target, proxy, true);
+  if (options.metadata) return load();
+
+  const { response, status } = await packageFile(request, target, ctx, load);
+  const result = proxyResponse(response, target, proxy, request, false, true);
+  result.headers.set("X-Package-Cache", status);
+  return result;
+}
+
+async function forward(request, target, proxy, registry = false) {
   const read = request.method === "GET" || request.method === "HEAD";
   let headers = requestHeaders(request);
   const streamingAPI = headers.has("mcp-session-id") || headers.has("mcp-protocol-version")
@@ -150,6 +204,11 @@ async function forward(request, target, proxy) {
       continue;
     }
 
+    if (registry) {
+      if (!REDIRECTS.has(response.status)) return response;
+      discard(response);
+      return error(502, "Unexpected registry redirect");
+    }
     const location = response.headers.get("location");
     if (!REDIRECTS.has(response.status) || !location) {
       return proxyResponse(response, target, proxy, request, visited.size > 1);
@@ -186,7 +245,7 @@ function wrappedURL(proxy, target) {
   return proxy.origin + "/?url=" + encodeURIComponent(target.href);
 }
 
-function proxyResponse(response, target, proxy, request, redirected = false) {
+function proxyResponse(response, target, proxy, request, redirected = false, registry = false) {
   const headers = new Headers(response.headers);
   for (const name of [...HOP_HEADERS, "set-cookie"]) headers.delete(name);
   headers.set("access-control-allow-origin", "*");
@@ -195,7 +254,7 @@ function proxyResponse(response, target, proxy, request, redirected = false) {
 
   const type = headers.get("content-type") || "";
   const html = /^(text\/html|application\/xhtml\+xml)\b/i.test(type);
-  const rewrite = html && request.method === "GET" && response.status === 200
+  const rewrite = !registry && html && request.method === "GET" && response.status === 200
     && !request.headers.has("range") && !headers.has("content-disposition")
     && !headers.has("content-range") && !/\bno-transform\b/i.test(headers.get("cache-control") || "");
 
@@ -242,54 +301,4 @@ function error(status, message) {
     status,
     headers: { "cache-control": "no-store", "access-control-allow-origin": "*" },
   });
-}
-
-function homePage(method) {
-  return new Response(
-    method === "HEAD" ? null : `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Reverse Proxy</title>
-      <style>
-        body { font-family: Arial, sans-serif; max-width: 600px; margin: 50px auto; padding: 20px; overflow-wrap: anywhere; }
-        input { width: 70%; padding: 10px; }
-        button { padding: 10px 20px; background: #007cba; color: white; border: none; cursor: pointer; }
-        .examples { margin-top: 30px; background: #f5f5f5; padding: 20px; }
-      </style>
-    </head>
-    <body>
-      <h1>Reverse Proxy Service</h1>
-      <form id="proxyForm">
-        <input type="text" id="urlInput" placeholder="https://example.com" autocomplete="off">
-        <button type="submit">Go</button>
-      </form>
-
-      <div class="examples">
-        <h3>Examples:</h3>
-        <p><span class="origin"></span>/https://example.com</p>
-        <p><span class="origin"></span>/https://github.com/user/repo/releases/download/v1.0/file.deb</p>
-      </div>
-
-      <script>
-        document.querySelectorAll('.origin').forEach(el => { el.textContent = location.origin })
-        document.getElementById('proxyForm').onsubmit = function(e) {
-          e.preventDefault()
-          const url = document.getElementById('urlInput').value.trim()
-          if (url) {
-            const hasProtocol = url.startsWith('http://') || url.startsWith('https://')
-            const target = hasProtocol ? url : 'https://' + url
-            window.location.href = '/' + target
-          }
-        }
-      </script>
-    </body>
-    </html>
-  `,
-    {
-      headers: { "Content-Type": "text/html;charset=UTF-8" },
-    },
-  );
 }
