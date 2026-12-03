@@ -99,6 +99,15 @@ export default {
 
     try {
       if (github) return await publicGithub(request, target, proxy, ctx, github);
+      // Existing public download links benefit too. Leave web pages, signed
+      // URLs, authenticated calls and Git clients on the generic path.
+      if (target.origin === "https://github.com" && !target.search
+          && ["GET", "HEAD"].includes(request.method) && !request.headers.has("authorization")) {
+        const route = githubRoute("/gh" + target.pathname, "");
+        if (route?.kind === "archive" || route?.kind === "release") {
+          return await publicGithub(request, new URL(route.url), proxy, ctx, route);
+        }
+      }
       return await forward(request, target, proxy);
     } catch {
       return error(502, "Upstream request failed");
@@ -153,7 +162,7 @@ function discard(response) {
 }
 
 async function publicGithub(request, target, proxy, ctx, route) {
-  if (!isDomainAllowed("github.com")) return error(403, "Domain not allowed");
+  if (!isDomainAllowed("github.com") || !isDomainAllowed(target.hostname)) return error(403, "Domain not allowed");
   if (route.post ? request.method !== "POST" : !["GET", "HEAD"].includes(request.method)) {
     return new Response("Invalid method for GitHub read", {
       status: 405, headers: { Allow: route.post ? "POST" : "GET, HEAD" },
@@ -177,9 +186,17 @@ async function publicGithub(request, target, proxy, ctx, route) {
     discard(response);
     return error(403, "GitHub refused anonymous access. This route only supports public repositories.");
   }
+  if (response.ok && route.kind !== "raw" && !response.headers.has("content-disposition")
+      && /^text\/html\b/i.test(response.headers.get("content-type") || "")) {
+    discard(response);
+    return error(502, "GitHub returned a web page instead of the requested download");
+  }
   const result = proxyResponse(response, target, proxy, request, route.kind !== "raw", true);
   result.headers.set("x-content-type-options", "nosniff");
-  if (status) result.headers.set("X-GitHub-Cache", status);
+  if (status) {
+    result.headers.set("X-GitHub-Cache", status);
+    result.headers.append("access-control-expose-headers", "X-GitHub-Cache");
+  }
   if (route.kind !== "git" && result.ok && !result.headers.has("content-disposition")) {
     result.headers.set("content-disposition", attachment(target));
   }

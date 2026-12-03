@@ -125,9 +125,9 @@ export function homePage(method) {
       return;
     }
     // Drop only GitHub view options. Other queries can contain signed parameters.
-    if (url.search && !(path.startsWith("blob/") && ["?raw=true", "?plain=1"].includes(url.search))) return;
+    if (url.search && !(path.startsWith("blob/") && ["?raw=true", "?raw=1", "?plain=1"].includes(url.search))) return;
     if (/^(?:blob|raw)\/[^/]+\/.+/.test(path)
-        || /^releases\/(?:download\/.+|latest\/download)\/[^/]+$/.test(path)
+        || /^releases\/(?:download\/[^/]+|latest\/download)\/[^/]+$/.test(path)
         || /^archive\/.+\.(?:zip|tar\.gz)$/.test(path)) {
       return "/gh" + url.pathname;
     }

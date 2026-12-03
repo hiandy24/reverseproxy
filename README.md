@@ -41,6 +41,47 @@ Pass the Jina API key as an authorization header from the MCP client. Do not sto
 Authorization: Bearer <JINA_API_KEY>
 ```
 
+## GitHub 公开仓库与文件
+
+在[下载首页](https://proxy.tokenflare.top/)粘贴 GitHub 文件页、Raw 文件、源码压缩包或 Release 附件链接，点「开始下载」或「复制代理链接」。下载 Release 时，在 Assets 列表中复制具体文件的链接。
+
+命令行可把 `https://github.com/` 换成 `https://proxy.tokenflare.top/gh/`。自行部署时替换代理域名即可。
+
+### 克隆和更新仓库
+
+```sh
+git clone --depth 1 https://proxy.tokenflare.top/gh/octocat/Hello-World.git
+cd Hello-World
+git pull --ff-only
+```
+
+保留仓库名后的 `.git`。默认远程地址指向代理，后续 `git fetch` 和 `git pull` 都沿用它。只取最新提交能减少首次传输量。需要完整历史时，去掉 `--depth 1` 或在浅克隆后执行 `git fetch --unshallow`。
+
+该入口仅支持匿名读取公开仓库，无需令牌。它不支持推送或私有仓库，也不会自动代理 Git LFS 和子模块。
+
+### 下载文件和源码
+
+```sh
+# 单个文件。blob 和 raw 都返回原文件
+curl -f -o README https://proxy.tokenflare.top/gh/octocat/Hello-World/blob/master/README
+
+# 分支源码。标签使用 archive/refs/tags/<标签>.tar.gz
+curl -f -o source.zip https://proxy.tokenflare.top/gh/octocat/Hello-World/archive/refs/heads/master.zip
+
+# 固定版本的 Release 附件。下载中断后可重跑同一命令
+file=ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz
+base=https://proxy.tokenflare.top/gh/BurntSushi/ripgrep/releases/download/14.1.1
+curl -f -C - -o "$file" "$base/$file"
+curl -f -o "$file.sha256" "$base/$file.sha256"
+sha256sum -c "$file.sha256"  # macOS 可用 shasum -a 256 -c "$file.sha256"
+```
+
+断点续传取决于上游是否支持字节范围，且文件内容必须保持不变。若校验失败，请重新完整下载。`releases/latest/download/<文件名>` 会随版本变化，续传前应先确定版本或用强 ETag 和 `If-Range` 校验。
+
+明确指定分支、标签或完整提交号的压缩包直接请求 GitHub 的 Codeload。无需改写现有的公开 Release 和源码包代理链接。带签名或其他查询参数的原始下载链接请继续使用通用代理格式。
+
+通过 `/gh/` 下载的 Raw 文件，只有路径使用 40 位提交号、文件大小已知且不超过 4 MiB、上游允许缓存时，才可能在当前 Cloudflare 节点缓存。响应头 `X-GitHub-Cache` 显示 `HIT`、`MISS` 或 `BYPASS`。大文件流式传输，分支、标签和范围请求不使用这层缓存。
+
 ## Docker Hub 公开镜像
 
 在镜像名之前加上代理域名，无需运行 `docker login` 或修改 Docker 守护进程配置。
