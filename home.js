@@ -58,7 +58,7 @@ export function homePage(method) {
 </head>
 <body>
 <main>
-  <header><h1>下载代理</h1><span>v1.1.0</span></header>
+  <header><h1>下载代理</h1><span>v1.2.0</span></header>
   <form id="download">
     <label for="target">公开文件直链</label>
     <p id="hint">可粘贴 GitHub Releases 等站点的文件链接。</p>
@@ -69,9 +69,16 @@ export function homePage(method) {
       <button type="button" id="copyLink">复制代理链接</button>
     </div>
   </form>
-  <h2 id="packages">包管理器</h2>
-  <p>以下包源只读。命令中的示例包名可替换。</p>
+  <h2 id="packages">软件包与容器镜像</h2>
+  <p>以下入口只读，可替换命令中的包名或镜像名。</p>
   <section aria-labelledby="packages">
+    <article>
+      <div class="row"><h3>Docker Hub</h3>
+        <button data-copy="docker" aria-label="复制 docker pull 命令">复制命令</button>
+      </div>
+      <code id="docker">docker pull <span id="registryHost"></span><span>/library/ubuntu:24.04</span></code>
+      <p>仅限公开镜像。官方镜像用 library/，其他镜像保留用户名或组织名。</p>
+    </article>
     <article>
       <div class="row"><h3>Python · pip</h3>
         <button data-copy="pip" aria-label="复制 pip 命令">复制命令</button>
@@ -99,6 +106,7 @@ export function homePage(method) {
   const notice = document.getElementById("status");
   let timer;
   document.querySelectorAll(".origin").forEach(node => { node.textContent = location.origin; });
+  document.getElementById("registryHost").textContent = location.host;
 
   function proxyLink() {
     const raw = input.value.trim();
